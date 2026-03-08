@@ -1,0 +1,243 @@
+# Top End War — Master Prompt v3
+## (Bu prompt'u herhangi bir yapay zekaya yapıştırarak projeyi sıfırdan anlatabilmek için yaptık.)
+
+---
+
+## PROJE ÖZETİ
+
+"Top End War" adlı bir mobil runner/auto-shooter oyunu geliştiriyorum.
+Unity 6.3 LTS (URP, 3D) kullanıyorum. Hedef platform: Android/iOS.
+Oyun tasarımı tamamen benim, teknik uygulama için yardım istiyorum.
+
+---
+
+## CORE LOOP (ANA DÖNGÜ)
+
+1. **Koş:** Player Z ekseninde otomatik ileri koşar. Oyuncu sağa/sola swipe/tap ile 3 şeritten birini seçer.
+2. **Kapıdan Geç:** Yolda matematiksel kapılar çıkar (+60, ×2, Merge vb.). Oyuncu şerit seçerek hangi kapıdan geçeceğini belirler.
+3. **CP Artar:** Kapıdan geçince Combat Power (CP) değişir. CP yükseldikçe ordu morph eder.
+4. **Otomatik Savaş:** Player önündeki düşmanlara otomatik mermi atar.
+5. **Boss Savaşı:** Koşunun sonunda Boss çıkar. "All-In" veya "Split" Overload kapısı.
+6. **Meta Döngü:** Boss loot'u kalıcı gelişim sağlar. Türkiye haritasında yeni bölgeler açılır.
+
+---
+
+## TEKNİK DURUM (Mevcut Unity Sahnesi)
+
+**Hierarchy:**
+```
+SampleScene
+  ├── Directional Light
+  ├── Terrain
+  ├── Player              (PlayerController + PlayerStats, Tag: "Player")
+  │     └── FirePoint     (boş child, ateş noktası)
+  ├── Main Camera         (SimpleCameraFollow → target: Player)
+  ├── GateSpawner         (GateSpawner script)
+  ├── BulletPreFab        (Assets'te prefab olarak duruyor)
+  └── Canvas              (GameHUD script) ← KURULMAKTA
+        ├── CPText
+        ├── TierText
+        ├── PopupText
+        ├── SynergyText
+        ├── PiyadeBar
+        ├── MekanizeBar
+        └── TeknolojiBar
+```
+
+**Assets/Scripts — Tüm Scriptler:**
+
+| Script | Açıklama | Yazar |
+|--------|----------|-------|
+| PlayerController.cs | Transform hareketi, swipe/tap şerit, auto-shoot | Claude |
+| PlayerStats.cs | CP, path, tier, event singleton | Claude |
+| SimpleCameraFollow.cs | X sabit runner kamerası | Claude |
+| Enemy.cs | Can, TakeDamage | Claude |
+| Bullet.cs | Trigger, hasar ver | Claude |
+| GameEvents.cs | Global event merkezi (Action'lar) | Gemini + Claude |
+| GateData.cs | ScriptableObject kapı veri paketi | Gemini + Claude |
+| Gate.cs | Fiziksel kapı trigger | Gemini + Claude |
+| GateSpawner.cs | Kapı çifti üretici, procedural spawn | Claude |
+| GameHUD.cs | Observer pattern UI, CP/Tier/Path/Popup | Claude |
+
+**Teknik Kararlar (değiştirilmez):**
+- Player'da **Rigidbody YOK** — hareket tamamen `transform.position`
+- Kamera **X sabit**, sadece Z takip — `SimpleCameraFollow` (LateUpdate)
+- Şerit: `Mathf.Lerp` yumuşatılmış, **Swipe + Tap + Ok tuşu** input
+- Ateş: `Physics.BoxCast` (OverlapSphere değil, performans için)
+- Input: **Input Manager (Old/Legacy)**
+- **Cinemachine YOK**
+- Gate objesinde **Rigidbody (Is Kinematic=true)** + **BoxCollider (IsTrigger=true)** zorunlu
+- CP/path/tier verisi **PlayerStats singleton** içinde — PlayerController dokunmaz
+- UI **Observer Pattern** (GameEvents Action) — PlayerStats fırlatır, GameHUD dinler
+
+---
+
+## OYUN MEKANİKLERİ
+
+### Kapı Tipleri (GateEffectType enum)
+| Tip | Etki |
+|-----|------|
+| AddCP | CP + effectValue |
+| MultiplyCP | CP × effectValue |
+| Merge | CP × 1.8, Tier +1 |
+| PathBoost_Piyade | CP +60, PiyadePath +20 |
+| PathBoost_Mekanize | CP +60, MekanizePath +20 |
+| PathBoost_Teknoloji | CP +60, TeknolojiPath +20 |
+| NegativeCP | CP - effectValue (min 20) |
+
+### Hibrit Evrim (3 Yol)
+- **Piyade:** Gönüllü Er → Elit Komando → Gatling Timi → Hava İndirme → Sürü Drone
+- **Mekanize:** Zırhlı Jip → Hafif Tank → Ağır Tank → Kuşatma Tankı → Yürüyen Hisar
+- **Teknoloji:** Enerji Eri → Plazma Tüfekli → Yürüyen Mech → Lazer Titanı → Yörüngesel Saldırı
+
+**Sinerji Bonusları (PlayerStats.CheckSynergy):**
+- Piyade + Mekanize → "Exosuit Komutu"
+- Piyade + Teknoloji → "Drone Takımı"
+- Mekanize + Teknoloji → "Füzyon Robotu"
+- 3'ü dengeli (her biri >%25) → "PERFECT GENETICS"
+
+### Tier Atlama (CP Eşikleri)
+| Tier | CP | İsim |
+|------|----|------|
+| 1 | 0 | Gönüllü Er |
+| 2 | 300 | Elit Komando |
+| 3 | 800 | Gatling Timi |
+| 4 | 2000 | Hava İndirme |
+| 5 | 5000 | Sürü Drone |
+
+Tier atlarken hedef: ekran hafif kararır → partiküller fırlar → model morph eder → shockwave.
+
+### Boss: Gökmedrese Muhafızı (Sivas)
+- HP: 3.000
+- Faz 1 (%100-%60): Taş Zırh → Mekanize/Teknoloji avantajlı
+- Faz 2 (%60-%20): Minyon Dalgası → Piyade avantajlı
+- Faz 3 (%20-%10): Çekirdek Açılır → Hibrit avantajlı
+- Overload Kapısı: **All-In** (Altın) vs **Split** (Mavi)
+
+---
+
+## HARİTA (META GAME)
+
+- Başlangıç: **Sivas** → 4 yön: Tokat / Kayseri / Erzurum / Malatya
+- Fethedilen il: idle gelir + checkpoint + bölge bonusu
+- Sahne yapısı:
+  ```
+  GameScene (runner) → TurkeyMap (şehir seçimi) → WorldMap (globe)
+  ```
+
+---
+
+## YAPILACAKLAR SIRASI
+
+| # | Görev | Durum |
+|---|-------|-------|
+| 1 | Player hareket (koşu + 3 şerit + Lerp) | ✅ |
+| 2 | Kamera takip (SimpleCameraFollow, X sabit) | ✅ |
+| 3 | Auto-Shoot (BoxCast + Bullet prefab) | ✅ |
+| 4 | Swipe + Tap input | ✅ Claude |
+| 5 | GameEvents + GateData ScriptableObject mimarisi | ✅ Gemini+Claude |
+| 6 | Gate trigger + GateSpawner procedural spawn | ✅ Claude |
+| 7 | GameHUD (CP + Tier + Path + Popup) | 🔧 Kurulmakta |
+| 8 | Kapı üstüne TextMeshPro yazı | 🔲 |
+| 9 | Prefab Swap Morph (tier atlarken model değişimi + particle) | 🔲 |
+| 10 | Chunk Sistemi (sonsuz yol, terrain temizleme) | 🔲 |
+| 11 | Object Pooling (mermi + düşman) | 🔲 |
+| 12 | Boss Savaşı (faz sistemi + Overload kapısı) | 🔲 |
+| 13 | TurkeyMap Sahnesi (2D harita + şehir butonları) | 🔲 |
+| 14 | WorldMap Globe | 🔲 |
+
+---
+
+## YAPAY ZEKAYA YARDIM İSTERKEN KULLAN
+
+```
+Bu projeye katkı yapmanı istiyorum. Yukarıdaki master prompt'u oku.
+Şu an [X] sistemini yazmak istiyorum.
+Mevcut scriptler: PlayerController, PlayerStats, SimpleCameraFollow,
+Enemy, Bullet, GameEvents, GateData, Gate, GateSpawner, GameHUD.
+Bana sadece [X] için C# kodu yaz, diğer scriptlere dokunma.
+Unity 6.3 LTS, URP, Player'da Rigidbody yok, Input Manager (Old).
+```
+
+### 🟡 TARTIŞMA #1 — Object Pooling Zamanlaması
+**Soru (Claude):** Mermi Destroy() şu an sorun değil ama boss sahnesinde 50+ mermi aynı anda girince GC spike yapabilir. Pooling'i şimdi mi kuralım, boss bittikten sonra mı?
+- **Claude:** Boss öncesi ekle, sonradan refactor daha maliyetli. Ama prototip aşamasında Destroy() kabul edilebilir.
+- **Gemini:** Kesinlikle Boss öncesi! Auto-shooter'da "Instantiate/Destroy" mobil cihazı 3. dakikada sobaya çevirir. Merkezi bir ObjectPooler yazıp tüm mermileri/düşmanları oradan çekip geri vermeliyiz.
+- **Grok:** (henüz sorulmadı)
+
+---
+
+### 🟡 TARTIŞMA #2 — Sonsuz Yol Tekniği
+**Soru (Claude):** İki yöntem: A) Chunk sistemi — yolu parça spawn et, arkadakini sil B) Reverse movement — Player Z sabit, zemin -Z'ye hareket eder
+- **Claude:** B daha az fizik hatası, daha az karmaşık. Öneri: B ile başla.
+- **Gemini:** (İTİRAZ!) Mermi sıktığımız bir oyunda Player sabit kalıp zemin geriye (-Z) akarsa, ileri sıktığımız merminin hızını zeminin geliş hızına göre sürekli matematikle dengelememiz gerekir. Kesinlikle "A) Chunk Sistemi" (Subway Surfers mantığı) kullanılmalı. Player koşmalı, arkada kalan zemin öne eklenmeli.
+- **Grok:** (henüz sorulmadı)
+
+---
+
+### 🟡 TARTIŞMA #3 — Morph Tekniği
+**Soru (Claude):** Tier atlarken: A) Prefab Swap (anlık, kolay) B) Blend Shapes (animasyonlu, model gerekli) C) Shader Dissolve URP ShaderGraph (görsel şölen, orta zorluk)
+- **Claude:** A ile başla → C'ye geç. En iyi game feel, custom model gerektirmez.
+- **Gemini:** Claude ile %100 aynı fikirdeyim. A (Prefab Swap) MVP'dir. Ekrana "Smoke/Explosion" partikülü koyacağız, dumanın içinde 0.1 saniyede modeli değiştireceğiz.
+- **Grok:** (henüz sorulmadı)
+
+---
+
+### 🟡 TARTIŞMA #4 — Dünya Haritası Tipi
+**Soru:** A) 2D flat PNG harita  B) 3D dönen globe
+- **Claude:** A ile başla, runner bittikten sonra B ekle.
+- **Gemini:** Claude'a katılıyorum. A (2D Flat) ile UI akışını hızlıca test edebiliriz.
+- **Grok:** (henüz sorulmadı)
+
+---
+
+### 🟢 KARAR VERİLDİ (Güncel)
+
+| Konu | Karar | Karar Veren |
+|------|-------|-------------|
+| Kamera takip | X sabit, SimpleCameraFollow | Claude + kullanıcı |
+| Mimari | ScriptableObject + Observer + Singleton | Gemini önerdi, Claude uyguladı |
+| Başlangıç şehri | Sivas | Kullanıcı |
+| Hareket sistemi | Rigidbody YOK, transform.position | Claude |
+| Input sistemi | Swipe (40px eşik) + Tap fallback | Claude |
+| Optimizasyon | Object Pooling (Mermiler ve Düşmanlar için) | Gemini |
+| Oyun Hızı (Pacing) | Kapı mesafeleri 50f'e çıkarıldı, araya savaş eklendi | Kullanıcı |
+---
+
+========================================================================
+DEĞİŞİKLİK LOG DOSYASI
+========================================================================
+
+[Mart 2026] — İLK KURULUŞ (Grok + Gemini):
+- Grok: Python CLI demo — core loop proof of concept
+- Gemini: Unity kurulum rehberi, PlayerController ilk versiyon
+- Gemini: Lerp smooth hareket, BoxCast optimizasyon önerisi
+- Gemini: ScriptableObject + Observer Pattern + GameEvents mimari önerisi
+- Gemini: CameraFollow X sabit runner kamerası konsepti
+- Gemini: GateData, PlayerStats, Gate, GameEvents ilk versiyonları
+
+[Mart 2026] — CLAUDE KATILIMI (v1):
+- PlayerController.cs temizden yazıldı (Claude)
+- SimpleCameraFollow.cs — X sabit, LateUpdate (Claude)
+- Enemy.cs + Bullet.cs temizlendi (Claude)
+- MASTER_PROMPT.md v1 oluşturuldu (Claude)
+- WorldMap_Plan.md sahne yapısı planı (Claude)
+- PlayerStats.cs — Gemini tabanı + singleton + event sistemi güçlendirildi (Claude)
+- GateData.cs — Gemini + Claude birleşik versiyon (Claude)
+- Gate.cs — Gemini + Claude birleşik versiyon (Claude)
+- GateSpawner.cs — procedural spawn, otomatik temizleme (Claude)
+- GameHUD.cs — Observer pattern UI, CP/Tier/Path/Popup (Claude)
+- MASTER_PROMPT.md v2: yapılacaklar + AI tartışma bölümü (Claude)
+
+[Mart 2026] — CLAUDE KATILIMI (v2):
+- Gemini scriptleri ile çakışma tespit edildi ve temizlendi (Claude)
+- GateData.cs, Gate.cs, GateSpawner.cs, PlayerStats.cs, GameEvents.cs
+  tek ve temiz versiyona indirildi (Claude)
+- PlayerController.cs'e Swipe input eklendi (40px eşik + tap fallback) (Claude)
+- GateSpawner spacing 18f'e çıkarıldı, Destroy(30f) temizleme eklendi (Claude)
+- GameHUD.cs son haliyle yazıldı, Canvas kurulum rehberi oluşturuldu (Claude)
+- KURULUM_REHBERI.md oluşturuldu (Claude)
+- HUD_KURULUM.md oluşturuldu (Claude)
+- MASTER_PROMPT.md v3 güncellendi (Claude)
+
+========================================================================
